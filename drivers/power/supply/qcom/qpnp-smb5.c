@@ -3078,7 +3078,7 @@ static int smb5_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	if (alarmtimer_get_rtcdev())
+	if (alarmtimer_has_rtcdev())
 		alarm_init(&chg->lpd_recheck_timer, ALARM_REALTIME,
 				smblib_lpd_recheck_timer);
 	else

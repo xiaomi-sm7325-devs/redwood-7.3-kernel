@@ -8350,7 +8350,7 @@ int smblib_init(struct smb_charger *chg)
 		INIT_WORK(&chg->chg_termination_work,
 					smblib_chg_termination_work);
 
-		if (alarmtimer_get_rtcdev()) {
+		if (alarmtimer_has_rtcdev()) {
 			alarm_init(&chg->chg_termination_alarm, ALARM_BOOTTIME,
 						chg_termination_alarm_cb);
 		} else {
@@ -8363,7 +8363,7 @@ int smblib_init(struct smb_charger *chg)
 		INIT_WORK(&chg->moisture_protection_work,
 					smblib_moisture_protection_work);
 
-		if (alarmtimer_get_rtcdev()) {
+		if (alarmtimer_has_rtcdev()) {
 			alarm_init(&chg->moisture_protection_alarm,
 				ALARM_BOOTTIME, moisture_protection_alarm_cb);
 		} else {
@@ -8372,7 +8372,7 @@ int smblib_init(struct smb_charger *chg)
 		}
 	}
 
-	if (alarmtimer_get_rtcdev()) {
+	if (alarmtimer_has_rtcdev()) {
 		alarm_init(&chg->dcin_aicl_alarm, ALARM_REALTIME,
 				dcin_aicl_alarm_cb);
 	} else {

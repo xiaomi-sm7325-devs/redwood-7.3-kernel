@@ -686,7 +686,7 @@ done:
 
 int qg_soc_init(struct qpnp_qg *chip)
 {
-	if (alarmtimer_get_rtcdev()) {
+	if (alarmtimer_has_rtcdev()) {
 		alarm_init(&chip->alarm_timer, ALARM_BOOTTIME,
 			qpnp_msoc_timer);
 	} else {
