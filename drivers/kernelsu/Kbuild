@@ -174,9 +174,9 @@ $(info -- KernelSU version: $(KSU_VERSION))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)
 else
 # If there is no .git directory, use default version
-# Built in from a copy of KowSU c03ff3ec (2815 commits), so there is no
+# Built in from a copy of KowSU 6dce769e (2818 commits), so there is no
 # KernelSU git repo to count: use that commit count, as the manager expects.
-KSU_VERSION_FALLBACK := 32815
+KSU_VERSION_FALLBACK := 32818
 $(info -- KernelSU version fallback: $(KSU_VERSION_FALLBACK))
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION_FALLBACK)
 endif
