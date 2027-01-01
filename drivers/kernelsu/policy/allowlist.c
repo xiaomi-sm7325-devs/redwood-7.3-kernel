@@ -1,11 +1,14 @@
 #include <linux/rcupdate.h>
 #include <linux/limits.h>
 #include <linux/rculist.h>
+#include <linux/mount.h>
 #include <linux/mutex.h>
+#include <linux/namei.h>
 #include <linux/task_work.h>
 #include <linux/capability.h>
 #include <linux/compiler.h>
 #include <linux/fs.h>
+#include <linux/fs_struct.h>
 #include <linux/gfp.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
@@ -70,7 +73,11 @@ struct perm_data {
 static DEFINE_HASHTABLE(allow_list, ALLOW_LIST_BITS);
 static u16 allow_list_count = 0;
 
-#define KERNEL_SU_ALLOWLIST "/data/adb/ksu/.allowlist"
+#define KERNEL_SU_ALLOWLIST_DIR "/data/adb/ksu"
+#define KERNEL_SU_ALLOWLIST_NAME ".allowlist"
+#define KERNEL_SU_ALLOWLIST_TMP_NAME ".allowlist.tmp"
+#define KERNEL_SU_ALLOWLIST KERNEL_SU_ALLOWLIST_DIR "/" KERNEL_SU_ALLOWLIST_NAME
+#define KERNEL_SU_ALLOWLIST_TMP KERNEL_SU_ALLOWLIST_DIR "/" KERNEL_SU_ALLOWLIST_TMP_NAME
 
 void ksu_persistent_allow_list(void);
 
@@ -484,7 +491,8 @@ bool ksu_get_allow_list(int *array, u16 length, u16 *out_length, u16 *out_total,
     return true;
 }
 
-static inline void do_persistent_allow_list()
+// Write the list to a temporary file. Called with ksu_uid_policy_mutex held.
+static struct file *write_allow_list(void)
 {
     u32 magic = FILE_MAGIC;
     u32 version = FILE_FORMAT_VERSION;
@@ -492,32 +500,80 @@ static inline void do_persistent_allow_list()
     loff_t off = 0;
     int i;
 
-    const struct cred *saved = override_creds(ksu_cred);
-    struct file *fp = filp_open(KERNEL_SU_ALLOWLIST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    struct file *fp = filp_open(KERNEL_SU_ALLOWLIST_TMP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (IS_ERR(fp)) {
         pr_err("save_allow_list create file failed: %ld\n", PTR_ERR(fp));
-        goto out;
+        return fp;
     }
 
     // store magic and version
     if (kernel_write(fp, &magic, sizeof(magic), &off) != sizeof(magic)) {
         pr_err("save_allow_list write magic failed.\n");
-        goto close_file;
+        goto err;
     }
 
     if (kernel_write(fp, &version, sizeof(version), &off) != sizeof(version)) {
         pr_err("save_allow_list write version failed.\n");
-        goto close_file;
+        goto err;
     }
 
     hash_for_each (allow_list, i, p, list) {
-        kernel_write(fp, &p->profile, sizeof(p->profile), &off);
+        if (kernel_write(fp, &p->profile, sizeof(p->profile), &off) != sizeof(p->profile)) {
+            pr_err("save_allow_list write profile failed.\n");
+            goto err;
+        }
     }
 
-close_file:
+    return fp;
+
+err:
     filp_close(fp, 0);
+    return ERR_PTR(-EIO);
+}
+
+// Put the temporary file in place of the list. Each step is on disk before the
+// next one, so a crash leaves either the old list or the new one.
+static void commit_allow_list(struct file *fp)
+{
+    struct qstr tmp_name = QSTR(KERNEL_SU_ALLOWLIST_TMP_NAME);
+    struct qstr name = QSTR(KERNEL_SU_ALLOWLIST_NAME);
+    struct renamedata rd = {};
+    struct file *dir;
+    int err;
+
+    err = vfs_fsync(fp, 0);
+    if (err) {
+        pr_err("save_allow_list sync file failed: %d\n", err);
+        return;
+    }
+
+    dir = filp_open(KERNEL_SU_ALLOWLIST_DIR, O_RDONLY | O_DIRECTORY, 0);
+    if (IS_ERR(dir)) {
+        pr_err("save_allow_list open dir failed: %ld\n", PTR_ERR(dir));
+        return;
+    }
+
+    err = mnt_want_write_file(dir);
+    if (err)
+        goto out;
+
+    rd.mnt_idmap = file_mnt_idmap(dir);
+    rd.old_parent = dir->f_path.dentry;
+    rd.new_parent = dir->f_path.dentry;
+    err = start_renaming(&rd, 0, &tmp_name, &name);
+    if (!err) {
+        err = vfs_rename(&rd);
+        end_renaming(&rd);
+    }
+    mnt_drop_write_file(dir);
+
+    if (!err)
+        err = vfs_fsync(dir, 0);
+
 out:
-    revert_creds(saved);
+    if (err)
+        pr_err("save_allow_list rename failed: %d\n", err);
+    filp_close(dir, 0);
 }
 
 static DEFINE_MUTEX(allowlist_persist_lock);
@@ -526,8 +582,27 @@ static bool allowlist_persist_running;
 static bool allowlist_persist_pending;
 static bool allowlist_exiting;
 
+static void do_persistent_allow_list(void)
+{
+    struct file *fp = NULL;
+
+    mutex_lock(&ksu_uid_policy_mutex);
+    if (!READ_ONCE(allowlist_exiting))
+        fp = write_allow_list();
+    mutex_unlock(&ksu_uid_policy_mutex);
+
+    if (IS_ERR_OR_NULL(fp))
+        return;
+
+    // syncing can be slow, so the mutex isn't held for it
+    commit_allow_list(fp);
+    filp_close(fp, 0);
+}
+
 static int persistent_allow_list_pre(void *data)
 {
+    const struct cred *saved = override_creds(ksu_cred);
+
     pr_info("do_persistent_allow_list: pid: %d started\n", current->pid);
 
     for (;;) {
@@ -541,15 +616,12 @@ static int persistent_allow_list_pre(void *data)
         allowlist_persist_pending = false;
         mutex_unlock(&allowlist_persist_lock);
 
-        /*
-         * repurpose the mutex that was inside do_persistent_allow_list
-         * this way we get a single instance access.
-         */
-        mutex_lock(&ksu_uid_policy_mutex);
-        if (!READ_ONCE(allowlist_exiting))
+        // the root of a kernel thread is an empty nullfs, without /data
+        scoped_with_init_fs()
             do_persistent_allow_list();
-        mutex_unlock(&ksu_uid_policy_mutex);
     }
+
+    revert_creds(saved);
 
     pr_info("do_persistent_allow_list: pid: %d exit\n", current->pid);
 
