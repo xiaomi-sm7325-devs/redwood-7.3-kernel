@@ -6,7 +6,7 @@ platform of the redwood 6.18 kernel onto Android Common Kernel 7.3.
 
 | | |
 |---|---|
-| Version | Suvkernel 5.1 Stable, Linux 7.3.11 (`7.3.11-android18-Suvkernel`), build #109 |
+| Version | Suvkernel 5.2 Stable, Linux 7.3.11 (`7.3.11-android18-Suvkernel`), build #112 |
 | Base | ACK `android18-7.3`, with `android18-7.3-lts` (up to eeb97cbfb69f) and Linux stable 7.3.11 merged in |
 | Platform | Qualcomm common kernel delta and soc-repo drivers, from 6.18 |
 | Layout | GKI: generic code built in, SoC and board drivers as modules |
@@ -15,7 +15,7 @@ platform of the redwood 6.18 kernel onto Android Common Kernel 7.3.
 | Toolchain | Android Clang 22.0.2 (r596125), Rust 1.88.0, bindgen 0.72.1 |
 | Tested on | PixelOS 17.2 (QPR2) |
 
-Build #109 is the current stable release of the 7.3 kernel. The 6.18 kernel
+Build #112 is the current stable release of the 7.3 kernel. The 6.18 kernel
 has been in use for longer and is still maintained:
 [redwood-6.18-kernel](https://github.com/xiaomi-sm7325-devs/redwood-6.18-kernel).
 
@@ -40,7 +40,7 @@ Platform
 
 Root
 - Optional: the default build has none, `ROOT=1` builds the `ksu` variant
-- KowSU (KOWX712/KernelSU 6dce769e), built in
+- KowSU (KOWX712/KernelSU 6dce769e), built in, with a fix so that the list of apps with root is saved on 7.3
 - The su redirect reads the first syscall argument from `orig_x0`, as arm64 7.3 passes it (tiann/KernelSU#3983)
 
 Android
@@ -56,6 +56,7 @@ Scheduling
 
 Memory and network
 - zram from the 7.4 development tree, by Sergey Senozhatsky: reads no longer wait for a compression stream
+- zram uses lz4 unless the ROM picks another compressor
 - MGLRU, swap and EEVDF changes picked from 7.4
 - zram, zsmalloc, MGLRU and memcg changes picked from 7.5: less lock contention and fewer shared counters when memory is freed
 - BBRv3 as the default TCP congestion control, with BBR still built in
