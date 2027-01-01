@@ -6,16 +6,16 @@ platform of the redwood 6.18 kernel onto Android Common Kernel 7.3.
 
 | | |
 |---|---|
-| Version | Suvkernel 5.0 Stable, Linux 7.3.11 (`7.3.11-android18-Suvkernel`), build #106 |
+| Version | Suvkernel 5.1 Stable, Linux 7.3.11 (`7.3.11-android18-Suvkernel`), build #109 |
 | Base | ACK `android18-7.3`, with `android18-7.3-lts` (up to eeb97cbfb69f) and Linux stable 7.3.11 merged in |
 | Platform | Qualcomm common kernel delta and soc-repo drivers, from 6.18 |
 | Layout | GKI: generic code built in, SoC and board drivers as modules |
 | Config | `gki_defconfig` + `vendor/redwood.config`, + `vendor/redwood-ksu.config` for root |
-| Root | Two builds: `noroot`, and `ksu` with KowSU (KOWX712/KernelSU c03ff3ec) built in, no SUSFS |
+| Root | Two builds: `noroot`, and `ksu` with KowSU (KOWX712/KernelSU 6dce769e) built in, no SUSFS |
 | Toolchain | Android Clang 22.0.2 (r596125), Rust 1.88.0, bindgen 0.72.1 |
 | Tested on | PixelOS 17.2 (QPR2) |
 
-Build #106 is the current stable release of the 7.3 kernel. The 6.18 kernel
+Build #109 is the current stable release of the 7.3 kernel. The 6.18 kernel
 has been in use for longer and is still maintained:
 [redwood-6.18-kernel](https://github.com/xiaomi-sm7325-devs/redwood-6.18-kernel).
 
@@ -40,7 +40,7 @@ Platform
 
 Root
 - Optional: the default build has none, `ROOT=1` builds the `ksu` variant
-- KowSU (KOWX712/KernelSU c03ff3ec), built in
+- KowSU (KOWX712/KernelSU 6dce769e), built in
 - The su redirect reads the first syscall argument from `orig_x0`, as arm64 7.3 passes it (tiann/KernelSU#3983)
 
 Android
@@ -57,7 +57,11 @@ Scheduling
 Memory and network
 - zram from the 7.4 development tree, by Sergey Senozhatsky: reads no longer wait for a compression stream
 - MGLRU, swap and EEVDF changes picked from 7.4
+- zram, zsmalloc, MGLRU and memcg changes picked from 7.5: less lock contention and fewer shared counters when memory is freed
 - BBRv3 as the default TCP congestion control, with BBR still built in
+
+Power
+- alarmtimer and runtime PM changes picked from 7.5, so a suspend that an alarm is about to end is not started
 
 HyperOS
 - `mi_disp`, `millet`, `metis`, `migt` and `low_lat_mem` are shipped separately and installed only on HyperOS
@@ -77,7 +81,8 @@ cd redwood-7.3-kernel
 ROOT=1 ./build.sh     # ksu: KowSU
 ```
 
-Output goes to `../redwood-73-build/dist`. See [BUILDING.md](BUILDING.md)
+The [Build kernel](.github/workflows/build.yml) workflow does the same on
+GitHub. Output goes to `../redwood-73-build/dist`. See [BUILDING.md](BUILDING.md)
 for requirements, steps and options.
 
 ## Installing
