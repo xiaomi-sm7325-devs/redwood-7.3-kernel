@@ -56,6 +56,21 @@ the output is in `../redwood-73-build/dist`:
 | `modules/` | All 282 modules, stripped, with `modules.load` and the `depmod` files |
 | `hyperos/` | The HyperOS-only modules |
 
+## Building on GitHub
+
+The [Build kernel](.github/workflows/build.yml) workflow runs `build.sh` on
+GitHub's own machines, so a phone or any browser is enough:
+
+1. Open **Actions > Build kernel > Run workflow**. In a fork, enable Actions
+   first.
+2. Pick `ksu` (KowSU built in), `noroot` or `both`, and optionally a build
+   number and the branches to build.
+3. When the run is done, download the zip from its **Artifacts**. It's the
+   flashable zip itself, so don't unpack it. Downloading needs a GitHub
+   account, and the zips are deleted after 30 days.
+
+These zips are unsigned, so recovery may ask before installing them.
+
 ## Steps
 
 `./build.sh` with no arguments runs every step in order. Each step can also

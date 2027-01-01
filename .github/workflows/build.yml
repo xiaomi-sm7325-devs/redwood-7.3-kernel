@@ -1,0 +1,134 @@
+# Builds the flashable zip on GitHub: Actions > Build kernel > Run workflow.
+# All the work is done by build.sh, see BUILDING.md.
+name: Build kernel
+
+run-name: Build ${{ inputs.variant }} ${{ inputs.kernel_ref || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Root (KowSU built in), no root, or both
+        type: choice
+        options: [both, ksu, noroot]
+        default: both
+      build_number:
+        description: Build number (empty = 1000 + run number)
+        type: string
+        default: ''
+      kernel_ref:
+        description: Kernel branch, tag or commit (empty = the branch selected above)
+        type: string
+        default: ''
+      modules_ref:
+        description: Branch or tag of redwood-7.3-modules
+        type: string
+        default: main
+      dt_ref:
+        description: Branch or tag of redwood-7.3-devicetrees
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(inputs.variant == 'both' && '["ksu","noroot"]' || format('["{0}"]', inputs.variant)) }}
+    env:
+      WORK: ${{ github.workspace }}/work
+      TC: ${{ github.workspace }}/toolchain
+      ROOT: ${{ matrix.variant == 'ksu' && '1' || '0' }}
+      MODULES_REF: ${{ inputs.modules_ref }}
+      DT_REF: ${{ inputs.dt_ref }}
+    steps:
+      - name: Set the build number
+        env:
+          NUMBER: ${{ inputs.build_number }}
+        run: |
+          n=${NUMBER:-$((1000 + GITHUB_RUN_NUMBER))}
+          [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "::error::build number '$n' is not a number"; exit 1; }
+          echo "BUILD_NUMBER=$n" >> "$GITHUB_ENV"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends git make bc bison flex python3 perl \
+            rsync cpio curl zip unzip build-essential kmod libssl-dev libelf-dev zlib1g-dev
+
+      - name: Check out the kernel
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.kernel_ref }}
+          path: kernel
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The toolchain versions are pinned in build.sh, so its hash is the key
+      - name: Cache the toolchain
+        uses: actions/cache@v6
+        with:
+          path: toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('kernel/build.sh') }}
+
+      - name: Download the toolchain
+        run: ./kernel/build.sh tools
+
+      - name: Build the kernel
+        run: ./kernel/build.sh kernel
+
+      - name: Build the vendor modules
+        run: ./kernel/build.sh modules
+
+      - name: Build dtbo.img
+        run: ./kernel/build.sh dtbo
+
+      - name: Pack the flashable zip
+        id: zip
+        run: |
+          ./kernel/build.sh zip
+          zips=("$WORK"/dist/Suvkernel-*.zip)
+          [[ ${#zips[@]} -eq 1 && -f ${zips[0]} ]] || { echo "::error::expected one zip, got: ${zips[*]}"; exit 1; }
+          unzip -tq "${zips[0]}"
+          echo "path=${zips[0]}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $(basename "${zips[0]}")"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| SHA-256 | \`$(sha256sum "${zips[0]}" | cut -d' ' -f1)\` |"
+            echo "| Kernel | \`$(git -C kernel rev-parse HEAD)\` |"
+            echo "| Modules | \`$(git -C "$WORK/redwood-7.3-modules" rev-parse HEAD)\` |"
+            echo "| Devicetrees | \`$(git -C "$WORK/redwood-7.3-devicetrees" rev-parse HEAD)\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Not archived again, so the download is the flashable zip itself
+      - name: Upload the flashable zip
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.zip.outputs.path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the build logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.variant }}
+          path: |
+            work/logs/
+            work/vb/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
